@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "主机管理",
+    "description": "DeepSeek Harness 的主机状态监控插件。",
+    "detail": "docs/zh/DETAIL.md"
+  }
+}
