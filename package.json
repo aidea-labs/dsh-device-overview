@@ -2,6 +2,7 @@
   "name": "dsh-device-overview",
   "version": "1.0.0",
   "description": "A host monitoring plugin for DeepSeek Harness.",
+  "icon": "./icon.svg",
   "keywords": [
     "dsh",
     "aidea-labs",
@@ -18,6 +19,11 @@
   "license": "Apache-2.0",
   "author": "Song Tan <sepinetam@gmail.com>",
   "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc && node scripts/build-client.mjs",
+    "prepack": "npm run build"
+  },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0",
     "@deepseek-ai/dsh-app-boot": "0.3.0-rc.1",
@@ -36,5 +42,37 @@
   },
   "dependencies": {
     "systeminformation": "5.33.34"
+  },
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "icon.svg"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "default": "./dist/client.bundle.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ],
+      "platform": "web"
+    }
   }
 }
