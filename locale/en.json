@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Host Management",
+    "description": "A host monitoring plugin for DeepSeek Harness.",
+    "detail": "docs/en/DETAIL.md"
+  }
+}

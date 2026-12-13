@@ -1,0 +1,4 @@
+- insert:
+    - id: device-overview
+      name: dsh-device-overview
+      config: {}
