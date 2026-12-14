@@ -95,6 +95,10 @@ export function HostOverview({ t }: PageProps) {
   const { status, loading, failed, refresh } = useHostStatus()
   const title = t('page')
   const host = status?.hostname ?? t('local')
+  // 已有读数时维持可用状态，首次读取和失败后重试才显示正在连接。
+  const connecting = loading && (!status || failed)
+  const connection = connecting ? 'connecting' : status && !failed ? 'available' : 'unavailable'
+  const connectionLabel = t(connection)
   const unavailable = t('unavailable')
   const cpuLoad = status?.cpu.load ?? null
   const gpuLoad = status?.gpu?.load ?? null
@@ -119,8 +123,10 @@ export function HostOverview({ t }: PageProps) {
       <div className="dsh-host-layout">
         <aside className="dsh-host-devices" aria-label={t('devices')}>
           <div className="dsh-host-device">
-            <Laptop size={16} aria-hidden="true" />
-            <span title={host}>{host}</span>
+            <span className="dsh-host-device-icon" role="img" aria-label={connectionLabel} title={connectionLabel} data-connection={connection}>
+              <Laptop size={16} aria-hidden="true" />
+            </span>
+            <span className="dsh-host-device-name" title={host}>{host}</span>
           </div>
         </aside>
         <label className="dsh-host-picker">

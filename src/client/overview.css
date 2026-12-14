@@ -91,8 +91,29 @@
   font-weight: 500;
 }
 
-.dsh-host-device svg { flex: none; }
-.dsh-host-device span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-host-device-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.dsh-host-device-icon::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  bottom: -1px;
+  box-sizing: content-box;
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--host-active);
+  border-radius: 50%;
+  background: var(--host-connection-color);
+}
+
+.dsh-host-device-icon[data-connection="available"] { --host-connection-color: var(--dsw-alias-state-success-primary, #168845); }
+.dsh-host-device-icon[data-connection="connecting"] { --host-connection-color: #d6a100; }
+.dsh-host-device-icon[data-connection="unavailable"] { --host-connection-color: var(--dsw-alias-state-error-primary, #d93242); }
+.dsh-host-device-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsh-host-picker { display: none; }
 .dsh-host-details { min-width: 0; padding: 24px 28px; }
 .dsh-host-details h2 { margin-bottom: 20px; overflow-wrap: anywhere; }
