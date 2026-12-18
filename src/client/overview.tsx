@@ -63,7 +63,7 @@ function useHostStatus(deviceId: string | null, reconnectAttempt: number) {
       }
     }
 
-    refresh.current = () => { void read() }
+    refresh.current = () => { void read(true) }
     void read(fresh)
     return () => {
       page.abort()

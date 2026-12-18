@@ -5,9 +5,13 @@ import { isIP } from 'node:net'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { DeviceSummary, LocalDevicePreferences, SshDeviceConfiguration } from './status.js'
+import { parseHardware, type HardwareSnapshot } from './hardware.js'
+import { LOCAL_DEVICE } from './status.js'
 import { isSshAlias } from './ssh-config.js'
 
 export type SshDevice = SshDeviceConfiguration
+type StoredSshDevice = SshDevice & { hardware?: HardwareSnapshot }
+type StoredLocalDevice = LocalDevicePreferences & { hardware?: HardwareSnapshot }
 
 export function isDeviceId(id: string): boolean {
   return /^[a-f0-9]{32}$/.test(id)
@@ -58,7 +62,7 @@ export class SshDevices {
     return next
   }
 
-  async get(id: string): Promise<SshDevice | undefined> {
+  async get(id: string): Promise<StoredSshDevice | undefined> {
     if (!isDeviceId(id)) return undefined
     let text: string
     try {
@@ -70,10 +74,10 @@ export class SshDevices {
     const record = JSON.parse(text)
     const device = parseSshDevice(record, record?.alias)
     if (!device || record.id !== id) throw new Error('invalid_saved_device')
-    return { ...device, id }
+    return { ...device, id, hardware: parseHardware(record.hardware) }
   }
 
-  async list(): Promise<SshDevice[]> {
+  async list(): Promise<StoredSshDevice[]> {
     let names: string[]
     try {
       names = await readdir(this.directory)
@@ -83,7 +87,7 @@ export class SshDevices {
     }
     const devices = await Promise.all(names.filter(name => /^[a-f0-9]{32}\.json$/.test(name))
       .map(name => this.get(name.slice(0, -5))))
-    return devices.filter((device): device is SshDevice => device !== undefined)
+    return devices.filter((device): device is StoredSshDevice => device !== undefined)
       .sort((a, b) => a.name.localeCompare(b.name))
   }
 
@@ -130,7 +134,8 @@ export class SshDevices {
       if (duplicate) throw new Error('duplicate_ssh_device')
       const alias = previous.alias && previous.alias === device.destination && device.port === undefined && !device.identityFile
         ? previous.alias : undefined
-      const record = { ...device, id, alias }
+      const hardware = connectionKey(previous) === connectionKey(device) ? previous.hardware : undefined
+      const record = { ...device, id, alias, hardware }
       await this.writeRecord(`${id}.json`, record, true)
       return record
     })
@@ -145,7 +150,7 @@ export class SshDevices {
     })
   }
 
-  async localPreferences(): Promise<LocalDevicePreferences> {
+  async localPreferences(): Promise<StoredLocalDevice> {
     let text: string
     try {
       text = await readFile(join(this.directory, 'local.json'), 'utf8')
@@ -157,19 +162,30 @@ export class SshDevices {
     if (!value || typeof value.hidden !== 'boolean' || (value.name !== undefined && !validLocalName(value.name))) {
       throw new Error('invalid_local_device')
     }
-    return { name: value.name, hidden: value.hidden }
+    return { name: value.name, hidden: value.hidden, hardware: parseHardware(value.hardware) }
   }
 
-  updateLocal(patch: unknown): Promise<LocalDevicePreferences> {
+  updateLocal(patch: unknown): Promise<StoredLocalDevice> {
     return this.mutate(async () => {
       if (!patch || typeof patch !== 'object') throw new Error('invalid_local_device')
       const { name, hidden } = patch as Record<string, unknown>
       if ((name !== undefined && !validLocalName(name)) || (hidden !== undefined && typeof hidden !== 'boolean') ||
         (name === undefined && hidden === undefined)) throw new Error('invalid_local_device')
       const previous = await this.localPreferences()
-      const local = { name: typeof name === 'string' ? name.trim() : previous.name, hidden: typeof hidden === 'boolean' ? hidden : previous.hidden }
+      const local = { ...previous, name: typeof name === 'string' ? name.trim() : previous.name, hidden: typeof hidden === 'boolean' ? hidden : previous.hidden }
       await this.writeRecord('local.json', local, true)
       return local
+    })
+  }
+
+  /** 首次采样建立快照，之后只有显式刷新才更新。配置变化时丢弃旧连接的结果。 */
+  rememberHardware(id: string, hardware: HardwareSnapshot, fresh: boolean, expectedConnection?: string): Promise<boolean> {
+    return this.mutate(async () => {
+      const record = id === LOCAL_DEVICE ? await this.localPreferences() : await this.get(id)
+      if (!record || ('destination' in record && connectionKey(record) !== expectedConnection)) return false
+      if (record.hardware && (!fresh || JSON.stringify(record.hardware) === JSON.stringify(hardware))) return false
+      await this.writeRecord(`${id}.json`, { ...record, hardware }, true)
+      return true
     })
   }
 }
