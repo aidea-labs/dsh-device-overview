@@ -9,7 +9,8 @@ import { captureHardware } from './device/hardware.js'
 import { loadPrompt, type PromptDevice } from './device/prompt.js'
 import { readSshAliases } from './device/ssh-config.js'
 import { connectionKey, isDeviceId, parseSshDevice, SshDevices, summarizeDevice, type SshDevice } from './device/ssh-devices.js'
-import { readSshHost, SshProbeError } from './device/ssh-probe.js'
+import { SshConnections } from './device/ssh-connections.js'
+import { SshProbeError } from './device/ssh-probe.js'
 import { DEVICES_PATH, HOST_STATUS_PATH, LOCAL_DEVICE, SSH_CONFIG_PATH, type DeviceSummary, type HostStatus } from './device/status.js'
 
 export const name = 'device-overview'
@@ -21,7 +22,7 @@ const NO_CACHE = { 'Cache-Control': 'no-store' }
 export async function apply(ctx: Context): Promise<void> {
   const directory = ctx.profileContext.home
   const devices = new SshDevices(join(ctx.profileContext.dir, 'device-overview'))
-  const remotePending = new Map<string, Promise<HostStatus>>()
+  const connections = new SshConnections(message => ctx.logger.warn(message))
   let pending: Promise<HostStatus | null> | undefined
   let latest: { status: HostStatus | null; expiresAt: number } | undefined
   let lastHealth: 'ready' | 'partial' | 'unavailable' | undefined
@@ -31,11 +32,16 @@ export async function apply(ctx: Context): Promise<void> {
   let promptSync = Promise.resolve()
   const refreshVersions = new Map<string, number>()
   let refreshVersion = 0
+  ctx.effect(() => async () => {
+    await promptSync
+    await connections.dispose()
+  })
 
   // 系统提示只读内存中的设备快照，装配时不再访问磁盘或探测 SSH。
   function syncPromptDevices(): Promise<void> {
     promptSync = promptSync.then(async () => {
       const [local, saved] = await Promise.all([devices.localPreferences(), devices.list()])
+      await connections.sync(saved)
       localHardwareKnown = !!local.hardware
       localVisible = !local.hidden
       promptDevices = [
@@ -43,6 +49,7 @@ export async function apply(ctx: Context): Promise<void> {
         ...saved.map(device => ({
           kind: 'ssh' as const, name: device.name, hardware: device.hardware ?? null,
           destination: device.destination, port: device.port, identityFile: device.identityFile,
+          controlPath: connections.controlPath(device),
         })),
       ]
     }).catch(() => ctx.logger.warn('[device-overview] Cannot load device prompt snapshots'))
@@ -112,7 +119,8 @@ export async function apply(ctx: Context): Promise<void> {
   register(HOST_STATUS_PATH, ['GET'], async request => {
     const params = new URL(request.url).searchParams
     const id = params.get('device') ?? LOCAL_DEVICE
-    const fresh = params.get('fresh') === '1'
+    const reconnect = params.get('reconnect') === '1'
+    const fresh = reconnect || params.get('fresh') === '1'
     const version = fresh ? ++refreshVersion : undefined
     if (version !== undefined && (id === LOCAL_DEVICE || isDeviceId(id))) refreshVersions.set(id, version)
     if (id === LOCAL_DEVICE) {
@@ -133,17 +141,7 @@ export async function apply(ctx: Context): Promise<void> {
     try {
       const device = await devices.get(id)
       if (!device) return json({ error: 'device_not_found' }, 404)
-      // 编辑配置后，旧连接的探测结果不能用于新配置。显式重连发起新探测。
-      const key = `${id}:${connectionKey(device)}`
-      let pending = fresh ? undefined : remotePending.get(key)
-      if (!pending) {
-        const probe = readSshHost(device).finally(() => {
-          if (remotePending.get(key) === probe) remotePending.delete(key)
-        })
-        pending = probe
-        remotePending.set(key, probe)
-      }
-      const status = await pending
+      const status = await connections.read(device, reconnect)
       if (fresh || !device.hardware) await rememberHardware(id, status, fresh, version, connectionKey(device))
       return json(status)
     } catch (error) {
