@@ -23,13 +23,18 @@ function inlineCode(value: string): string {
 
 function hardwareLines(hardware: HardwareSnapshot, kind: PromptDevice['kind']): string[] {
   const cpu = [hardware.cpu.model, cores(hardware.cpu.cores)].filter(Boolean).join(', ') || 'Unknown'
-  const gpu = hardware.gpu
-    ? [hardware.gpu.model, cores(hardware.gpu.cores), hardware.gpu.sharedMemory ? 'shared memory' : null].filter(Boolean).join(', ')
-    : 'Unknown'
+  const gpus = hardware.gpu.map((card, i) => {
+    const label = card.index !== null ? `GPU ${card.index}` : hardware.gpu.length > 1 ? `GPU (card ${i + 1})` : 'GPU'
+    const detail = [card.model, cores(card.cores), card.sharedMemory ? 'shared memory' : null,
+      card.pciBusId ? `PCI bus ${card.pciBusId}` : null].filter(Boolean).join(', ')
+    return `- ${label}: ${detail}`
+  })
+  if (!gpus.length) gpus.push('- GPU: Unknown')
+  if (hardware.gpuInventoryIncomplete) gpus.push('- GPU list: Incomplete previous snapshot; refresh the device to enumerate all cards.')
   const volume = kind === 'local' ? 'DSH data volume' : 'remote home volume'
   return [
     `- CPU: ${cpu}`,
-    `- GPU: ${gpu}`,
+    ...gpus,
     `- Memory: ${gib(hardware.memoryTotalBytes)}`,
     `- Storage (${volume}): ${gib(hardware.diskTotalBytes)}`,
   ]

@@ -11,8 +11,9 @@ function label(value: string | undefined): string | null {
   return value?.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 100) || null
 }
 
-function positiveInteger(value: number | undefined): number | null {
-  return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : null
+function positiveInteger(value: number | string | null | undefined): number | null {
+  const count = typeof value === 'string' ? Number(value) : value
+  return typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : null
 }
 
 function percent(value: number | undefined): number | null {
@@ -62,9 +63,6 @@ export async function readLocalHost(directory: string): Promise<HostStatus> {
     bounded(() => si.mem()),
     bounded(() => diskCapacity(directory)),
   ])
-  const controller = graphics?.controllers.find(item => label(item.model))
-  const gpuModel = label(controller?.model)
-
   return {
     hostname: label(host?.replace(/\.local$/i, '')),
     cpu: {
@@ -72,12 +70,18 @@ export async function readLocalHost(directory: string): Promise<HostStatus> {
       cores: positiveInteger(cpu?.cores),
       load: percent(load?.currentLoad),
     },
-    gpu: controller && gpuModel ? {
-      model: gpuModel,
-      cores: positiveInteger(controller.cores),
-      load: percent(controller.utilizationGpu),
-      sharedMemory: controller.vramDynamic === true,
-    } : null,
+    gpu: (graphics?.controllers ?? []).flatMap(controller => {
+      const model = label(controller.model)
+      if (!model) return []
+      return [{
+        model,
+        index: null,
+        pciBusId: label(controller.pciBus || controller.busAddress),
+        cores: positiveInteger(controller.cores),
+        load: percent(controller.utilizationGpu),
+        sharedMemory: controller.vramDynamic === true,
+      }]
+    }),
     memory: memory ? capacity(memory.total, memory.available) : null,
     disk,
   }

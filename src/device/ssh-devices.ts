@@ -183,7 +183,10 @@ export class SshDevices {
     return this.mutate(async () => {
       const record = id === LOCAL_DEVICE ? await this.localPreferences() : await this.get(id)
       if (!record || ('destination' in record && connectionKey(record) !== expectedConnection)) return false
-      if (record.hardware && (!fresh || JSON.stringify(record.hardware) === JSON.stringify(hardware))) return false
+      // 升级后的自动采样若暂时无法读取 GPU，先保留旧快照中的已知显卡。
+      if (!fresh && record.hardware?.gpuInventoryIncomplete && record.hardware.gpu.length && !hardware.gpu.length) return false
+      if (record.hardware && !record.hardware.gpuInventoryIncomplete &&
+          (!fresh || JSON.stringify(record.hardware) === JSON.stringify(hardware))) return false
       await this.writeRecord(`${id}.json`, { ...record, hardware }, true)
       return true
     })
