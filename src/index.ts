@@ -42,7 +42,7 @@ export async function apply(ctx: Context): Promise<void> {
     promptSync = promptSync.then(async () => {
       const [local, saved] = await Promise.all([devices.localPreferences(), devices.list()])
       await connections.sync(saved)
-      localHardwareKnown = !!local.hardware
+      localHardwareKnown = !!local.hardware && !local.hardware.gpuInventoryIncomplete
       localVisible = !local.hidden
       promptDevices = [
         ...(local.hidden ? [] : [{ kind: 'local' as const, name: local.name ?? local.hardware?.hostname ?? null, hardware: local.hardware ?? null }]),
@@ -72,7 +72,7 @@ export async function apply(ctx: Context): Promise<void> {
       .then(status => {
         const available = [
           status.cpu.model !== null || status.cpu.cores !== null || status.cpu.load !== null,
-          status.gpu !== null,
+          status.gpu.length > 0,
           status.memory !== null,
           status.disk !== null,
         ]
@@ -142,7 +142,9 @@ export async function apply(ctx: Context): Promise<void> {
       const device = await devices.get(id)
       if (!device) return json({ error: 'device_not_found' }, 404)
       const status = await connections.read(device, reconnect)
-      if (fresh || !device.hardware) await rememberHardware(id, status, fresh, version, connectionKey(device))
+      if (fresh || !device.hardware || device.hardware.gpuInventoryIncomplete) {
+        await rememberHardware(id, status, fresh, version, connectionKey(device))
+      }
       return json(status)
     } catch (error) {
       return json({ error: error instanceof SshProbeError ? error.code : 'ssh_unavailable' }, 503)

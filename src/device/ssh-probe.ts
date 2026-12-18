@@ -1,6 +1,6 @@
 /** 通过系统 OpenSSH 执行固定的只读探针。设备输入只作为 SSH 参数使用。 */
 import { execFile } from 'node:child_process'
-import type { Capacity, HostStatus } from './status.js'
+import type { Capacity, GpuStatus, HostStatus } from './status.js'
 import type { SshDevice } from './ssh-devices.js'
 import { sshArguments } from './ssh-command.js'
 
@@ -41,8 +41,12 @@ case "$platform" in
     awk '/^MemTotal:/ {total=$2} /^MemAvailable:/ {available=$2}
       END {if (total>0 && available>0) printf "memoryTotal\t%.0f\nmemoryUsed\t%.0f\n", total*1024,(total-available)*1024}' /proc/meminfo
     if command -v nvidia-smi >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
-      timeout 1 nvidia-smi --query-gpu=name,utilization.gpu --format=csv,noheader,nounits 2>/dev/null |
-        awk -F, 'NR==1 {printf "gpu\t%s\ngpuLoad\t%s\n",$1,$2}'
+      timeout 3 nvidia-smi --query-gpu=index,pci.bus_id,name,utilization.gpu --format=csv,noheader,nounits 2>/dev/null |
+        awk -F, 'function trim(s) {sub(/^[[:space:]]+/,"",s); sub(/[[:space:]]+$/,"",s); return s}
+          NF>=4 && trim($1) ~ /^[0-9]+$/ {
+            name=$3; for (i=4;i<NF;i++) name=name "," $i
+            printf "gpu\t%s\t%s\t%s\t\t%s\tfalse\n",trim($1),trim($2),trim(name),trim($NF)
+          }'
     fi
     ;;
   Darwin)
@@ -54,8 +58,13 @@ case "$platform" in
     vm_stat 2>/dev/null | awk -v size="$(sysctl -n vm.pagesize 2>/dev/null)"       '/^Anonymous pages:/ {anonymous=$NF} /^Pages purgeable:/ {purgeable=$NF}
        /^Pages wired down:/ {wired=$NF} /^Pages occupied by compressor:/ {compressed=$NF}
        END {if (anonymous!="" && wired!="" && size>0) printf "memoryUsed\t%.0f\n",(anonymous-purgeable+wired+compressed)*size}'
-    field gpu "$(system_profiler SPDisplaysDataType -detailLevel mini -timeout 2 2>/dev/null |
-      awk -F: '/Chipset Model:/ {sub(/^[[:space:]]+/, "", $2); print $2; exit}')"
+    system_profiler SPDisplaysDataType -detailLevel mini -timeout 2 2>/dev/null |
+      awk 'function value(s) {sub(/^[^:]*:[[:space:]]*/,"",s); sub(/[[:space:]]+$/,"",s); return s}
+        function emit() {if (name!="") printf "gpu\t\t\t%s\t%s\t\t%s\n",name,cores,shared}
+        /^[[:space:]]*Chipset Model:/ {emit(); name=value($0); cores=""; shared="false"; next}
+        /^[[:space:]]*Total Number of Cores:/ && name!="" {cores=value($0)}
+        /^[[:space:]]*Bus:/ && name!="" {shared=value($0)=="Built-In" ? "true" : "false"}
+        END {emit()}'
     ;;
 esac
 df -Pk "$HOME" 2>/dev/null | awk 'END {
@@ -86,18 +95,35 @@ function capacity(total: string | undefined, used: string | undefined): Capacity
     ? { totalBytes, usedBytes } : null
 }
 
+/** 每行携带一张卡的全部字段，避免同型号或多行 GPU 被合并覆盖。 */
+function parseGpu(row: string): GpuStatus | null {
+  const [index, pciBusId, model, cores, gpuLoad, sharedMemory] = row.split('\t')
+  const name = label(model)
+  if (!name || (sharedMemory !== 'true' && sharedMemory !== 'false')) return null
+  const driverIndex = numeric(index)
+  const coreCount = numeric(cores)
+  return {
+    index: driverIndex !== null && Number.isSafeInteger(driverIndex) ? driverIndex : null,
+    pciBusId: label(pciBusId),
+    model: name,
+    cores: coreCount && Number.isSafeInteger(coreCount) ? coreCount : null,
+    load: load(gpuLoad),
+    sharedMemory: sharedMemory === 'true',
+  }
+}
+
 function parseStatus(stdout: string): HostStatus {
   const lines = stdout.split(/\r?\n/)
   const start = lines.indexOf(FRAME)
   const end = lines.indexOf(END, start + 1)
   if (start < 0 || end < 0) throw new SshProbeError('ssh_unavailable')
-  const fields = new Map(lines.slice(start + 1, end).flatMap(line => {
+  const rows = lines.slice(start + 1, end).flatMap(line => {
     const tab = line.indexOf('\t')
     return tab < 0 ? [] : [[line.slice(0, tab), line.slice(tab + 1)] as const]
-  }))
+  })
+  const fields = new Map(rows.filter(([key]) => key !== 'gpu'))
   const platform = fields.get('platform')
   if (platform !== 'Darwin' && platform !== 'Linux') throw new SshProbeError('ssh_platform')
-  const gpu = label(fields.get('gpu'))
   const cores = numeric(fields.get('cores'))
   return {
     hostname: label(fields.get('hostname')?.replace(/\.local$/i, '')),
@@ -106,7 +132,10 @@ function parseStatus(stdout: string): HostStatus {
       cores: cores && Number.isSafeInteger(cores) ? cores : null,
       load: load(fields.get('load')),
     },
-    gpu: gpu ? { model: gpu, cores: null, load: load(fields.get('gpuLoad')), sharedMemory: false } : null,
+    gpu: rows.flatMap(([key, value]) => {
+      const card = key === 'gpu' ? parseGpu(value) : null
+      return card ? [card] : []
+    }),
     memory: capacity(fields.get('memoryTotal'), fields.get('memoryUsed')),
     disk: capacity(fields.get('diskTotal'), fields.get('diskUsed')),
   }

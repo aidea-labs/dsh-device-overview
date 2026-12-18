@@ -6,10 +6,20 @@ export interface Capacity {
   usedBytes: number
 }
 
+export interface GpuStatus {
+  /** 驱动报告的设备编号，未提供时用 null。 */
+  index: number | null
+  pciBusId: string | null
+  model: string
+  cores: number | null
+  load: number | null
+  sharedMemory: boolean
+}
+
 export interface HostStatus {
   hostname: string | null
   cpu: { model: string | null; cores: number | null; load: number | null }
-  gpu: { model: string; cores: number | null; load: number | null; sharedMemory: boolean } | null
+  gpu: GpuStatus[]
   memory: Capacity | null
   disk: Capacity | null
 }

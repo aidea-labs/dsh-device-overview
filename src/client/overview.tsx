@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { CircuitBoard, Cpu, HardDrive, Laptop, MemoryStick, Plus, RefreshCw } from 'lucide-react'
-import { DEVICES_PATH, HOST_STATUS_PATH, LOCAL_DEVICE, type Capacity, type DeviceListResponse, type DeviceSummary, type HostStatus, type LocalDevicePreferences } from '../device/status.js'
+import { DEVICES_PATH, HOST_STATUS_PATH, LOCAL_DEVICE, type Capacity, type DeviceListResponse, type DeviceSummary, type GpuStatus, type HostStatus, type LocalDevicePreferences } from '../device/status.js'
 import type { namespace } from './locales.js'
 import { AddDeviceDialog } from './add-device-dialog.js'
 import { DeviceActionDialog, DeviceMenu, type DeviceAction } from './device-actions.js'
@@ -122,6 +122,26 @@ function usedPercent(value: Capacity | null): number | null {
 type PageProps = PropsLocale<typeof namespace>
 type OpenDialog = { kind: 'add' } | { kind: 'edit' | 'rename' | 'delete'; device: DeviceSummary }
 
+export function GpuMetrics({ gpus, t }: { gpus: readonly GpuStatus[]; t: PageProps['t'] }) {
+  if (!gpus.length) {
+    return <Metric icon={<CircuitBoard size={17} aria-hidden="true" />} label={t('gpu')}
+      value={t('unavailable')} load={null} caption={t('gpuLoadUnavailable')} compact />
+  }
+  return <>{gpus.map((gpu, index) => (
+    <Metric
+      key={`${gpu.pciBusId ?? 'gpu'}-${gpu.index ?? index}`}
+      icon={<CircuitBoard size={17} aria-hidden="true" />}
+      label={gpus.length > 1 ? `${t('gpu')} ${gpu.index ?? index}` : t('gpu')}
+      detail={[gpu.cores ? t('cores', { count: String(gpu.cores) }) : undefined,
+        gpu.sharedMemory ? t('sharedMemory') : undefined].filter(Boolean).join(' · ') || undefined}
+      value={gpu.model}
+      load={gpu.load}
+      caption={gpu.load === null ? t('gpuLoadUnavailable') : t('gpuLoad', { value: percent(gpu.load) })}
+      compact
+    />
+  ))}</>
+}
+
 export function HostOverview({ t }: PageProps) {
   const [savedDevices, setSavedDevices] = useState<DeviceSummary[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -168,7 +188,6 @@ export function HostOverview({ t }: PageProps) {
     : ''
   const unavailable = t('unavailable')
   const cpuLoad = status?.cpu.load ?? null
-  const gpuLoad = status?.gpu?.load ?? null
   const memoryLoad = usedPercent(status?.memory ?? null)
   const diskLoad = usedPercent(status?.disk ?? null)
 
@@ -289,17 +308,7 @@ export function HostOverview({ t }: PageProps) {
                 load={cpuLoad}
                 caption={[status.cpu.model, t('cpuLoad')].filter(Boolean).join(' · ')}
               />
-              <Metric
-                icon={<CircuitBoard size={17} aria-hidden="true" />}
-                label={t('gpu')}
-                detail={status.gpu?.cores
-                  ? t('cores', { count: String(status.gpu.cores) })
-                  : status.gpu?.sharedMemory ? t('sharedMemory') : undefined}
-                value={status.gpu?.model ?? unavailable}
-                load={gpuLoad}
-                caption={gpuLoad === null ? t('gpuLoadUnavailable') : t('gpuLoad', { value: percent(gpuLoad) })}
-                compact
-              />
+              <GpuMetrics gpus={status.gpu} t={t} />
               <Metric
                 icon={<MemoryStick size={17} aria-hidden="true" />}
                 label={t('memory')}
