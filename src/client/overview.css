@@ -295,7 +295,7 @@
   cursor: pointer;
 }
 
-.dsh-device-dialog-auth-options label:has(input:checked) { background: var(--host-inset); color: var(--host-text); font-weight: 600; }
+.dsh-device-dialog-auth-options label:has(input:checked) { background: var(--host-active); color: var(--host-text); font-weight: 600; }
 .dsh-device-dialog-auth-options input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
 .dsh-device-dialog-key,
 .dsh-device-dialog-auth + .dsh-device-dialog-note { margin-top: 14px; }
