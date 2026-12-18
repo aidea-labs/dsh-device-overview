@@ -2,6 +2,7 @@
 import { execFile } from 'node:child_process'
 import type { Capacity, HostStatus } from './status.js'
 import type { SshDevice } from './ssh-devices.js'
+import { sshArguments } from './ssh-command.js'
 
 export type SshProbeFailure = 'ssh_host_key' | 'ssh_auth' | 'ssh_timeout' | 'ssh_missing' | 'ssh_platform' | 'ssh_unavailable'
 
@@ -10,14 +11,6 @@ export class SshProbeError extends Error {
     super(code)
   }
 }
-
-const SSH_OPTIONS = [
-  '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'VerifyHostKeyDNS=no',
-  '-o', 'CheckHostIP=no', '-o', 'UpdateHostKeys=no', '-o', 'ClearAllForwardings=yes',
-  '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no', '-o', 'PermitLocalCommand=no', '-o', 'RemoteCommand=none',
-  '-o', 'ControlMaster=no', '-o', 'ControlPath=none',
-  '-o', 'ConnectTimeout=4', '-o', 'ConnectionAttempts=1',
-]
 
 const FRAME = 'DSH_DEVICE_OVERVIEW_V1'
 const END = 'DSH_DEVICE_OVERVIEW_END'
@@ -119,15 +112,12 @@ function parseStatus(stdout: string): HostStatus {
   }
 }
 
-export function readSshHost(device: SshDevice): Promise<HostStatus> {
-  const args = [...SSH_OPTIONS]
-  if (device.port !== undefined) args.push('-p', String(device.port))
-  if (device.identityFile) args.push('-o', 'IdentitiesOnly=yes', '-i', device.identityFile)
-  args.push('--', device.destination, 'sh -s')
+export function readSshHost(device: SshDevice, controlPath?: string, signal?: AbortSignal): Promise<HostStatus> {
+  const args = ['-T', ...sshArguments(device, controlPath), 'sh -s']
 
   return new Promise((resolve, reject) => {
     const child = execFile('ssh', args, {
-      timeout: 8500, maxBuffer: 64 * 1024, windowsHide: true, env: { ...process.env, LC_ALL: 'C' },
+      timeout: 8500, maxBuffer: 64 * 1024, windowsHide: true, env: { ...process.env, LC_ALL: 'C' }, signal,
     }, (error, stdout, stderr) => {
       if (error) {
         const code = error.code === 'ENOENT' ? 'ssh_missing'

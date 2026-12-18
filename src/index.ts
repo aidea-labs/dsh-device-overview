@@ -2,11 +2,15 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchMethod } from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-app-boot'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import { join } from 'node:path'
 import { readLocalHost } from './device/overview.js'
+import { captureHardware } from './device/hardware.js'
+import { loadPrompt, type PromptDevice } from './device/prompt.js'
 import { readSshAliases } from './device/ssh-config.js'
 import { connectionKey, isDeviceId, parseSshDevice, SshDevices, summarizeDevice, type SshDevice } from './device/ssh-devices.js'
-import { readSshHost, SshProbeError } from './device/ssh-probe.js'
+import { SshConnections } from './device/ssh-connections.js'
+import { SshProbeError } from './device/ssh-probe.js'
 import { DEVICES_PATH, HOST_STATUS_PATH, LOCAL_DEVICE, SSH_CONFIG_PATH, type DeviceSummary, type HostStatus } from './device/status.js'
 
 export const name = 'device-overview'
@@ -15,17 +19,55 @@ export const inject = ['connection', 'profileContext']
 const CACHE_MS = 1000
 const NO_CACHE = { 'Cache-Control': 'no-store' }
 
-export function apply(ctx: Context): void {
+export async function apply(ctx: Context): Promise<void> {
   const directory = ctx.profileContext.home
   const devices = new SshDevices(join(ctx.profileContext.dir, 'device-overview'))
-  const remotePending = new Map<string, Promise<HostStatus>>()
+  const connections = new SshConnections(message => ctx.logger.warn(message))
   let pending: Promise<HostStatus | null> | undefined
   let latest: { status: HostStatus | null; expiresAt: number } | undefined
   let lastHealth: 'ready' | 'partial' | 'unavailable' | undefined
+  let promptDevices: PromptDevice[] = []
+  let localHardwareKnown = false
+  let localVisible = true
+  let promptSync = Promise.resolve()
+  const refreshVersions = new Map<string, number>()
+  let refreshVersion = 0
+  ctx.effect(() => async () => {
+    await promptSync
+    await connections.dispose()
+  })
+
+  // 系统提示只读内存中的设备快照，装配时不再访问磁盘或探测 SSH。
+  function syncPromptDevices(): Promise<void> {
+    promptSync = promptSync.then(async () => {
+      const [local, saved] = await Promise.all([devices.localPreferences(), devices.list()])
+      await connections.sync(saved)
+      localHardwareKnown = !!local.hardware
+      localVisible = !local.hidden
+      promptDevices = [
+        ...(local.hidden ? [] : [{ kind: 'local' as const, name: local.name ?? local.hardware?.hostname ?? null, hardware: local.hardware ?? null }]),
+        ...saved.map(device => ({
+          kind: 'ssh' as const, name: device.name, hardware: device.hardware ?? null,
+          destination: device.destination, port: device.port, identityFile: device.identityFile,
+          controlPath: connections.controlPath(device),
+        })),
+      ]
+    }).catch(() => ctx.logger.warn('[device-overview] Cannot load device prompt snapshots'))
+    return promptSync
+  }
+
+  async function rememberHardware(id: string, status: HostStatus, fresh: boolean, version?: number, connection?: string): Promise<void> {
+    if (fresh && refreshVersions.get(id) !== version) return
+    try {
+      if (await devices.rememberHardware(id, captureHardware(status), fresh, connection)) await syncPromptDevices()
+    } catch {
+      ctx.logger.warn('[device-overview] Cannot save device prompt snapshot')
+    }
+  }
 
   function read(fresh = false): Promise<HostStatus | null> {
     if (!fresh && latest && latest.expiresAt > Date.now()) return Promise.resolve(latest.status)
-    // 多个页面同时刷新时，共用一次探测。采样始终由页面请求触发。
+    // 多个页面同时刷新时，共用一次探测。
     pending ??= readLocalHost(directory)
       .then(status => {
         const available = [
@@ -57,14 +99,37 @@ export function apply(ctx: Context): void {
     ctx.effect(() => ctx.connection.fetch.register({ path, methods, requestBody: 'buffered', fetch }), path)
   }
 
+  await syncPromptDevices()
+  if (localVisible && !localHardwareKnown) {
+    try {
+      const status = await read()
+      if (status) await rememberHardware(LOCAL_DEVICE, status, false)
+    } catch { ctx.logger.warn('[device-overview] Cannot initialize local device prompt snapshot') }
+  }
+
+  ctx.inject(['systemPrompt'], child => {
+    child.effect(() => child.systemPrompt.section({
+      name: 'dsh-device-overview:devices',
+      order: 100,
+      text: () => loadPrompt(promptDevices),
+      interpolate: false,
+    }))
+  })
+
   register(HOST_STATUS_PATH, ['GET'], async request => {
     const params = new URL(request.url).searchParams
     const id = params.get('device') ?? LOCAL_DEVICE
-    const fresh = params.get('fresh') === '1'
+    const reconnect = params.get('reconnect') === '1'
+    const fresh = reconnect || params.get('fresh') === '1'
+    const version = fresh ? ++refreshVersion : undefined
+    if (version !== undefined && (id === LOCAL_DEVICE || isDeviceId(id))) refreshVersions.set(id, version)
     if (id === LOCAL_DEVICE) {
       try {
         const status = await read(fresh)
-        if (status) return json(status)
+        if (status) {
+          if (fresh || !localHardwareKnown) await rememberHardware(id, status, fresh, version)
+          return json(status)
+        }
       } catch {
         if (lastHealth !== 'unavailable') ctx.logger.warn('[device-overview] Sampling unavailable')
         lastHealth = 'unavailable'
@@ -76,17 +141,9 @@ export function apply(ctx: Context): void {
     try {
       const device = await devices.get(id)
       if (!device) return json({ error: 'device_not_found' }, 404)
-      // 编辑配置后，旧连接的探测结果不能用于新配置。显式重连发起新探测。
-      const key = `${id}:${connectionKey(device)}`
-      let pending = fresh ? undefined : remotePending.get(key)
-      if (!pending) {
-        const probe = readSshHost(device).finally(() => {
-          if (remotePending.get(key) === probe) remotePending.delete(key)
-        })
-        pending = probe
-        remotePending.set(key, probe)
-      }
-      return json(await pending)
+      const status = await connections.read(device, reconnect)
+      if (fresh || !device.hardware) await rememberHardware(id, status, fresh, version, connectionKey(device))
+      return json(status)
     } catch (error) {
       return json({ error: error instanceof SshProbeError ? error.code : 'ssh_unavailable' }, 503)
     }
@@ -111,10 +168,12 @@ export function apply(ctx: Context): void {
         const id = new URL(request.url).searchParams.get('device')
         if (id !== null) {
           const device = await devices.get(id)
-          return device ? json({ device }) : json({ error: 'device_not_found' }, 404)
+          if (!device) return json({ error: 'device_not_found' }, 404)
+          const { hardware, ...configuration } = device
+          return json({ device: configuration })
         }
         const [saved, local] = await Promise.all([devices.list(), devices.localPreferences()])
-        return json({ devices: saved.map(summarizeDevice), local })
+        return json({ devices: saved.map(summarizeDevice), local: { name: local.name, hidden: local.hidden } })
       } catch {
         return json({ error: 'devices_unavailable' }, 503)
       }
@@ -128,8 +187,9 @@ export function apply(ctx: Context): void {
       if ('action' in body) {
         if (body.action === 'local' && 'local' in body) {
           const local = await devices.updateLocal(body.local)
+          await syncPromptDevices()
           ctx.logger.info('[device-overview] Local device preferences updated')
-          return json({ local })
+          return json({ local: { name: local.name, hidden: local.hidden } })
         }
         if (!('id' in body) || typeof body.id !== 'string' || !isDeviceId(body.id)) {
           return json({ error: 'invalid_ssh_device' }, 400)
@@ -139,11 +199,14 @@ export function apply(ctx: Context): void {
           if (!device) return json({ error: 'invalid_ssh_device' }, 400)
           const updated = await devices.edit(body.id, device)
           if (!updated) return json({ error: 'device_not_found' }, 404)
+          await syncPromptDevices()
           ctx.logger.info('[device-overview] SSH device updated')
           return json({ devices: [summarizeDevice(updated)] })
         }
         if (body.action === 'delete') {
           await devices.remove(body.id)
+          refreshVersions.delete(body.id)
+          await syncPromptDevices()
           ctx.logger.info('[device-overview] SSH device removed')
           return json({ removed: body.id })
         }
@@ -169,6 +232,7 @@ export function apply(ctx: Context): void {
 
       const added: DeviceSummary[] = []
       for (const device of requested) added.push(summarizeDevice(await devices.add(device)))
+      await syncPromptDevices()
       return json({ devices: added })
     } catch (error) {
       if (error instanceof Error && error.message === 'duplicate_ssh_device') return json({ error: error.message }, 409)

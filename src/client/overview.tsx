@@ -37,7 +37,7 @@ function useHostStatus(deviceId: string | null, reconnectAttempt: number) {
     if (!deviceId) { refresh.current = () => {}; return }
     const page = new AbortController()
     activePage.current = { id: deviceId, controller: page }
-    const fresh = reconnectAttempt !== lastAttempt.current
+    const reconnect = reconnectAttempt !== lastAttempt.current
     lastAttempt.current = reconnectAttempt
     let timer: ReturnType<typeof setTimeout> | undefined
     let pending = false
@@ -46,13 +46,14 @@ function useHostStatus(deviceId: string | null, reconnectAttempt: number) {
       setReadings(previous => ({ ...previous, [deviceId]: change(previous[deviceId] ?? emptyReading) }))
     }
 
-    const read = async (force = false) => {
+    const read = async (mode: 'poll' | 'refresh' | 'reconnect' = 'poll') => {
       if (page.signal.aborted || pending) return
       clearTimeout(timer)
       pending = true
       update(current => ({ ...current, loading: true }))
       try {
-        const url = force ? `${path}${path.includes('?') ? '&' : '?'}fresh=1` : path
+        const parameter = mode === 'reconnect' ? 'reconnect=1' : 'fresh=1'
+        const url = mode === 'poll' ? path : `${path}${path.includes('?') ? '&' : '?'}${parameter}`
         const status = await requestDevice<HostStatus>(url, { signal: page.signal })
         if (!page.signal.aborted) update(() => ({ status, loading: false }))
       } catch (error) {
@@ -63,8 +64,8 @@ function useHostStatus(deviceId: string | null, reconnectAttempt: number) {
       }
     }
 
-    refresh.current = () => { void read() }
-    void read(fresh)
+    refresh.current = () => { void read('refresh') }
+    void read(reconnect ? 'reconnect' : 'poll')
     return () => {
       page.abort()
       clearTimeout(timer)
