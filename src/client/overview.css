@@ -60,15 +60,14 @@
 .dsh-host-error {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 18px;
-  border-bottom: 1px solid var(--host-border);
+  flex-wrap: wrap;
+  gap: 8px 12px;
   color: var(--dsw-alias-state-error-primary, #a03232);
   font-size: 13px;
 }
 
 .dsh-host-error .dsh-host-button { border-color: var(--host-border); }
+.dsh-host-error + .dsh-host-metrics { margin-top: 16px; }
 
 .dsh-host-layout {
   display: grid;
@@ -80,16 +79,29 @@
 
 .dsh-host-devices { min-width: 0; padding: 20px 16px; border-right: 1px solid var(--host-border); }
 
+.dsh-host-device-list { display: grid; gap: 4px; }
+
 .dsh-host-device {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
+  min-width: 0;
   padding: 10px;
+  border: 0;
   border-radius: 10px;
-  background: var(--host-active);
+  background: var(--device-row-background, transparent);
+  color: inherit;
+  font: inherit;
   font-size: 13px;
   font-weight: 500;
+  text-align: start;
+  cursor: pointer;
 }
+
+.dsh-host-device:hover { --device-row-background: var(--host-inset); }
+.dsh-host-device[aria-current="true"] { --device-row-background: var(--host-active); }
+.dsh-host-device:focus-visible { outline: 2px solid var(--host-muted); outline-offset: 2px; }
 
 .dsh-host-device-icon {
   position: relative;
@@ -97,7 +109,7 @@
   flex: none;
 }
 
-.dsh-host-device-icon::after {
+.dsh-host-device-icon[data-connection]::after {
   content: '';
   position: absolute;
   right: -3px;
@@ -105,7 +117,7 @@
   box-sizing: content-box;
   width: 6px;
   height: 6px;
-  border: 1.5px solid var(--host-active);
+  border: 1.5px solid var(--device-row-background, var(--host-card));
   border-radius: 50%;
   background: var(--host-connection-color);
 }
@@ -114,6 +126,15 @@
 .dsh-host-device-icon[data-connection="connecting"] { --host-connection-color: #d6a100; }
 .dsh-host-device-icon[data-connection="unavailable"] { --host-connection-color: var(--dsw-alias-state-error-primary, #d93242); }
 .dsh-host-device-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.dsh-host-add-device {
+  justify-content: center;
+  width: calc(100% - 32px);
+  margin: 8px 16px 0;
+  border-color: var(--host-border);
+  background: var(--host-card);
+}
+.dsh-host-device-notice { color: var(--host-muted); font-size: 12px; }
 .dsh-host-picker { display: none; }
 .dsh-host-details { min-width: 0; padding: 24px 28px; }
 .dsh-host-details h2 { margin-bottom: 20px; overflow-wrap: anywhere; }
@@ -163,15 +184,153 @@
 .dsh-host-meter span { display: block; height: 100%; border-radius: inherit; background: #778669; }
 .dsh-host-meter[data-unknown="true"] { height: 5px; background: transparent; border-top: 1px dashed var(--host-border); border-radius: 0; }
 
+.dsh-device-dialog {
+  --device-control-radius: 8px;
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: min(510px, calc(100vw - 32px));
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 24px;
+  overflow-y: auto;
+  border: 1px solid var(--host-border);
+  border-radius: 18px;
+  background: var(--host-card);
+  color: var(--host-text);
+  box-shadow: 0 10px 28px #0002;
+}
+
+.dsh-device-dialog::backdrop { background: #17181c30; }
+.dsh-device-dialog[autofocus]:focus { outline: none; }
+.dsh-device-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dsh-device-dialog-heading h2 { margin: 0; font-size: 20px; font-weight: 650; }
+
+.dsh-device-dialog-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 16px 0 18px;
+  border-bottom: 1px solid var(--host-border);
+}
+
+.dsh-device-dialog-tabs button {
+  margin-bottom: -1px;
+  padding: 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--host-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dsh-device-dialog-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--host-text);
+  color: var(--host-text);
+  font-weight: 600;
+}
+
+.dsh-device-dialog-source,
+.dsh-device-dialog-note { margin: 0 0 12px; color: var(--host-muted); font-size: 13px; line-height: 1.45; }
+
+.dsh-device-ssh-aliases {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--host-border);
+  border-radius: 12px;
+}
+
+.dsh-device-ssh-aliases label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.dsh-device-ssh-aliases label + label { border-top: 1px solid var(--host-border); }
+.dsh-device-ssh-aliases label:hover,
+.dsh-device-ssh-aliases label:has(input:checked) { background: var(--host-inset); }
+.dsh-device-ssh-aliases code { overflow-wrap: anywhere; }
+.dsh-device-ssh-aliases input { flex: none; margin: 0; accent-color: var(--host-muted); }
+
+
+.dsh-device-dialog-field { display: grid; gap: 5px; margin-bottom: 14px; font-size: 13px; font-weight: 550; }
+.dsh-device-dialog-field small { margin-left: 4px; color: var(--host-muted); font-size: 12px; font-weight: 400; }
+
+.dsh-device-dialog-field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 1px solid var(--host-border);
+  border-radius: var(--device-control-radius);
+  background: var(--host-card);
+  color: var(--host-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.dsh-device-dialog-field input::placeholder { color: var(--host-muted); opacity: 1; }
+.dsh-device-dialog-auth { min-width: 0; margin: 0; padding: 0; border: 0; }
+.dsh-device-dialog-auth legend { margin-bottom: 5px; padding: 0; font-size: 13px; font-weight: 550; }
+.dsh-device-dialog-auth-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+
+.dsh-device-dialog-auth-options label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 4px 6px;
+  border-radius: var(--device-control-radius);
+  color: var(--host-muted);
+  font-size: 13px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.dsh-device-dialog-auth-options label:has(input:checked) { background: var(--host-inset); color: var(--host-text); font-weight: 600; }
+.dsh-device-dialog-auth-options input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.dsh-device-dialog-key,
+.dsh-device-dialog-auth + .dsh-device-dialog-note { margin-top: 14px; }
+
+.dsh-device-dialog-tabs button:focus-visible,
+.dsh-device-dialog-field input:focus-visible,
+.dsh-device-dialog-auth-options label:has(input:focus-visible) { outline: 2px solid var(--host-muted); outline-offset: 2px; }
+
+.dsh-device-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--host-border);
+}
+
+.dsh-device-dialog-primary { background: var(--host-text); color: var(--host-card); }
+.dsh-device-dialog-primary:hover:enabled {
+  background: color-mix(in srgb, var(--host-text) 85%, var(--host-card));
+}
+
 @container dsh-host (width < 40rem) {
   .dsh-host-layout { display: block; }
-  .dsh-host-devices { display: none; }
+  .dsh-host-devices {
+    padding: 12px 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--host-border);
+  }
+  .dsh-host-device-list { display: none; }
+  .dsh-host-add-device { width: min(100%, 22rem); margin-inline: 0; }
   .dsh-host-picker {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--host-border);
     font-size: 13px;
   }
   .dsh-host-picker span { flex: none; }

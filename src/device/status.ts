@@ -13,3 +13,23 @@ export interface HostStatus {
   memory: Capacity | null
   disk: Capacity | null
 }
+
+export const DEVICES_PATH = '/api/dsh-device-overview/devices'
+export const SSH_CONFIG_PATH = '/api/dsh-device-overview/ssh-config'
+
+export interface DeviceSummary {
+  id: string
+  name: string
+  alias?: string
+}
+
+export interface SshDeviceInput {
+  destination: string
+  name?: string
+  port?: number
+  identityFile?: string
+}
+
+export type AddDevicesRequest = { aliases: string[] } | { device: SshDeviceInput }
+
+export const LOCAL_DEVICE = 'local'
