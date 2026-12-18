@@ -5,6 +5,8 @@
   --host-card: var(--dsw-alias-bg-layer-1, #fff);
   --host-inset: var(--dsw-alias-bg-layer-2, #f1f2ee);
   --host-active: var(--dsw-alias-interactive-bg-active, #e7e8e3);
+  --host-hover: var(--dsw-alias-interactive-bg-hover, #f1f2ee);
+  --host-danger: var(--dsw-alias-state-error-primary, #c82b36);
   container: dsh-host / inline-size;
   box-sizing: border-box;
   display: flex;
@@ -81,16 +83,28 @@
 
 .dsh-host-device-list { display: grid; gap: 4px; }
 
+.dsh-host-device-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 10px;
+  background: var(--device-row-background, transparent);
+}
+
+.dsh-host-device-row:hover, .dsh-host-device-row:focus-within { --device-row-background: var(--host-hover); }
+.dsh-host-device-row[data-active="true"] { --device-row-background: var(--host-active); }
+
 .dsh-host-device {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
+  flex: 1;
   min-width: 0;
-  padding: 10px;
+  padding: 10px 4px 10px 10px;
   border: 0;
   border-radius: 10px;
-  background: var(--device-row-background, transparent);
+  background: transparent;
   color: inherit;
   font: inherit;
   font-size: 13px;
@@ -99,8 +113,6 @@
   cursor: pointer;
 }
 
-.dsh-host-device:hover { --device-row-background: var(--host-inset); }
-.dsh-host-device[aria-current="true"] { --device-row-background: var(--host-active); }
 .dsh-host-device:focus-visible { outline: 2px solid var(--host-muted); outline-offset: 2px; }
 
 .dsh-host-device-icon {
@@ -127,6 +139,62 @@
 .dsh-host-device-icon[data-connection="unavailable"] { --host-connection-color: var(--dsw-alias-state-error-primary, #d93242); }
 .dsh-host-device-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.dsh-host-device-actions { position: relative; flex: none; margin-right: 10px; }
+.dsh-host-device-more {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--host-muted);
+  cursor: pointer;
+}
+.dsh-host-device-more:hover, .dsh-host-device-more[aria-expanded="true"] { background: var(--host-active); color: var(--host-text); }
+.dsh-host-device-more:disabled { cursor: default; }
+.dsh-host-device-more:focus-visible { outline: 2px solid var(--host-muted); outline-offset: 2px; }
+@media (hover: hover) {
+  .dsh-host-device-row .dsh-host-device-more { opacity: 0; pointer-events: none; }
+  .dsh-host-device-row:hover .dsh-host-device-more,
+  .dsh-host-device-more:focus-visible,
+  .dsh-host-device-more[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
+}
+.dsh-host-device-menu {
+  position: absolute;
+  box-sizing: border-box;
+  z-index: 5;
+  top: calc(100% + 5px);
+  right: 0;
+  width: max-content;
+  min-width: 158px;
+  padding: 4px;
+  border: 1px solid var(--host-border);
+  border-radius: 9px;
+  background: var(--host-card);
+  box-shadow: 0 5px 18px #0002;
+}
+.dsh-host-device-menu button {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--host-text);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+.dsh-host-device-menu button:hover, .dsh-host-device-menu button:focus-visible { background: var(--host-hover); outline: none; }
+.dsh-host-device-menu .dsh-host-danger { color: var(--host-danger); }
+.dsh-host-device-menu .dsh-host-danger:hover, .dsh-host-device-menu .dsh-host-danger:focus-visible {
+  background: color-mix(in srgb, var(--host-danger) 8%, var(--host-card));
+}
+.dsh-host-device-menu-last { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--host-border); }
+
 .dsh-host-add-device {
   justify-content: center;
   width: calc(100% - 32px);
@@ -135,6 +203,8 @@
   background: var(--host-card);
 }
 .dsh-host-device-notice { color: var(--host-muted); font-size: 12px; }
+.dsh-host-restore-device { display: flex; margin: 9px auto 0; color: var(--host-muted); }
+.dsh-host-empty { margin: 64px 0 0; color: var(--host-muted); font-size: 13px; text-align: center; }
 .dsh-host-picker { display: none; }
 .dsh-host-details { min-width: 0; padding: 24px 28px; }
 .dsh-host-details h2 { margin-bottom: 20px; overflow-wrap: anywhere; }
@@ -318,6 +388,12 @@
   background: color-mix(in srgb, var(--host-text) 85%, var(--host-card));
 }
 
+.dsh-device-dialog-edit-fields { margin-top: 20px; }
+.dsh-device-dialog-compact { width: min(400px, calc(100vw - 32px)); }
+.dsh-device-dialog-delete-question { margin: 0 0 4px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.dsh-device-dialog-danger { background: var(--host-danger); color: #fff; }
+.dsh-device-dialog-danger:hover:enabled { background: color-mix(in srgb, var(--host-danger) 85%, #000); }
+
 @container dsh-host (width < 40rem) {
   .dsh-host-layout { display: block; }
   .dsh-host-devices {
@@ -334,6 +410,8 @@
     font-size: 13px;
   }
   .dsh-host-picker span { flex: none; }
+  .dsh-host-picker .dsh-host-device-actions { margin-right: 0; }
+  .dsh-host-restore-device { margin-left: 0; }
   .dsh-host-picker select {
     box-sizing: border-box;
     width: min(22rem, 100%);

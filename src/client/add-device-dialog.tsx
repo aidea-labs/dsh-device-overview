@@ -1,23 +1,25 @@
-/** 主机管理的添加设备弹窗。保留当前输入，直到用户关闭弹窗。 */
+/** 添加与编辑 SSH 设备共用手动配置表单，保存失败时保留输入。 */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { X } from 'lucide-react'
-import { DEVICES_PATH, SSH_CONFIG_PATH, type AddDevicesRequest, type DeviceSummary } from '../device/status.js'
-import { explainSshError, requestDevice, requestError } from './device-requests.js'
+import { DEVICES_PATH, SSH_CONFIG_PATH, type AddDevicesRequest, type DeviceSummary, type EditDeviceRequest, type SshDeviceConfiguration } from '../device/status.js'
+import { explainSshError, requestDevice, requestError, saveDevice } from './device-requests.js'
 import type { namespace } from './locales.js'
 
 type Mode = 'config' | 'manual'
 
 interface AddDeviceDialogProps extends PropsLocale<typeof namespace> {
   devices: readonly DeviceSummary[]
+  editing?: DeviceSummary
   onClose: () => void
   onAdded: (devices: DeviceSummary[]) => void
 }
 
-export function AddDeviceDialog({ t, devices, onClose, onAdded }: AddDeviceDialogProps) {
+export function AddDeviceDialog({ t, devices, editing, onClose, onAdded }: AddDeviceDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const id = useId()
-  const [mode, setMode] = useState<Mode>('config')
+  const [mode, setMode] = useState<Mode>(editing ? 'manual' : 'config')
+  const [configuration, setConfiguration] = useState<SshDeviceConfiguration>()
   const [host, setHost] = useState('')
   const [identity, setIdentity] = useState<'default' | 'file'>('default')
   const [keyPath, setKeyPath] = useState('')
@@ -36,30 +38,36 @@ export function AddDeviceDialog({ t, devices, onClose, onAdded }: AddDeviceDialo
 
   useEffect(() => {
     const controller = new AbortController()
-    void requestDevice<{ aliases: string[] }>(SSH_CONFIG_PATH, { signal: controller.signal })
-      .then(({ aliases }) => { if (!controller.signal.aborted) setAliases(aliases) })
-      .catch(() => { if (!controller.signal.aborted) setConfigFailed(true) })
+    const signal = controller.signal
+    const load = editing
+      ? requestDevice<{ device: SshDeviceConfiguration }>(`${DEVICES_PATH}?device=${encodeURIComponent(editing.id)}`, { signal })
+        .then(({ device }) => {
+          if (signal.aborted) return
+          setHost(device.destination)
+          setIdentity(device.identityFile ? 'file' : 'default')
+          setKeyPath(device.identityFile ?? '')
+          setConfiguration(device)
+        })
+      : requestDevice<{ aliases: string[] }>(SSH_CONFIG_PATH, { signal })
+        .then(({ aliases }) => { if (!signal.aborted) setAliases(aliases) })
+    void load.catch(() => { if (!signal.aborted) setConfigFailed(true) })
     return () => controller.abort()
-  }, [configAttempt])
+  }, [configAttempt, editing])
 
   function close() {
     if (!saving) dialog.current?.close()
   }
 
-  async function add(request: AddDevicesRequest) {
+  async function add(request: AddDevicesRequest | EditDeviceRequest) {
     if (saving) return
     setSaving(true)
     setSaveError('')
     try {
-      const result = await requestDevice<{ devices: DeviceSummary[] }>(DEVICES_PATH, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(request),
-      })
+      const result = await saveDevice<{ devices: DeviceSummary[] }>(request)
       onAdded(result.devices)
     } catch (error) {
       const code = requestError(error)
-      setSaveError(code === 'invalid_ssh_device' || code === 'ssh_alias_unavailable'
+      setSaveError(['invalid_ssh_device', 'ssh_alias_unavailable', 'duplicate_ssh_device', 'device_not_found'].includes(code)
         ? explainSshError(t, code) : t('saveDeviceFailed'))
     } finally {
       setSaving(false)
@@ -87,13 +95,13 @@ export function AddDeviceDialog({ t, devices, onClose, onAdded }: AddDeviceDialo
     <dialog className="dsh-device-dialog" ref={dialog} aria-labelledby={`${id}-title`} autoFocus onClose={onClose}
       onCancel={event => { if (saving) event.preventDefault() }}>
       <div className="dsh-device-dialog-heading">
-        <h2 id={`${id}-title`}>{t('addDevice')}</h2>
+        <h2 id={`${id}-title`}>{t(editing ? 'editDeviceConfig' : 'addDevice')}</h2>
         <button className="dsh-host-button" type="button" aria-label={t('closeDialog')} disabled={saving} onClick={close}>
           <X size={16} aria-hidden="true" />
         </button>
       </div>
 
-      <div className="dsh-device-dialog-tabs" role="tablist" aria-label={t('addMethod')} onKeyDown={moveTab}>
+      {!editing && <div className="dsh-device-dialog-tabs" role="tablist" aria-label={t('addMethod')} onKeyDown={moveTab}>
         <button
           type="button" role="tab" data-mode="config" id={`${id}-config-tab`}
           aria-selected={!manual} aria-controls={`${id}-config`} tabIndex={manual ? -1 : 0}
@@ -108,9 +116,9 @@ export function AddDeviceDialog({ t, devices, onClose, onAdded }: AddDeviceDialo
         >
           {t('addManually')}
         </button>
-      </div>
+      </div>}
 
-      <div role="tabpanel" id={`${id}-config`} aria-labelledby={`${id}-config-tab`} hidden={manual}>
+      {!editing && <div role="tabpanel" id={`${id}-config`} aria-labelledby={`${id}-config-tab`} hidden={manual}>
         <p className="dsh-device-dialog-source"><code>~/.ssh/config</code></p>
         {configFailed
           ? <p className="dsh-device-dialog-note" role="alert">
@@ -143,26 +151,34 @@ export function AddDeviceDialog({ t, devices, onClose, onAdded }: AddDeviceDialo
             {t(saving ? 'savingDevice' : 'addSelection')}
           </button>
         </div>
-      </div>
+      </div>}
 
-      <form
-        role="tabpanel" id={`${id}-manual`} aria-labelledby={`${id}-manual-tab`} hidden={!manual}
+      {editing && !configuration ? <p className="dsh-device-dialog-note dsh-device-dialog-edit-fields" role={configFailed ? 'alert' : 'status'}>
+        {t(configFailed ? 'deviceConfigFailed' : 'deviceConfigLoading')}{' '}
+        {configFailed && <button className="dsh-host-button" type="button" onClick={() => {
+          setConfigFailed(false)
+          setConfigAttempt(attempt => attempt + 1)
+        }}>{t('retry')}</button>}
+      </p> : <form
+        className={editing ? 'dsh-device-dialog-edit-fields' : undefined}
+        role={editing ? undefined : 'tabpanel'} id={`${id}-manual`} aria-labelledby={editing ? undefined : `${id}-manual-tab`} hidden={!manual}
         onSubmit={event => {
           event.preventDefault()
           const form = new FormData(event.currentTarget)
           const port = form.get('port')
-          void add({ device: {
+          const device = {
             destination: host.trim(),
             name: String(form.get('name') ?? '').trim(),
             port: port ? Number(port) : undefined,
             identityFile: useIdentityFile ? keyPath.trim() : undefined,
-          } })
+          }
+          void add(editing ? { action: 'edit', id: editing.id, device } : { device })
         }}
         onChange={() => setSaveError('')}
       >
         <label className="dsh-device-dialog-field">
           <span>{t('deviceDisplayName')} <small>{t('optionalField')}</small></span>
-          <input name="name" placeholder={t('deviceNameExample')} maxLength={80} disabled={saving} />
+          <input name="name" defaultValue={configuration?.name} placeholder={t('deviceNameExample')} maxLength={80} disabled={saving} />
         </label>
         <label className="dsh-device-dialog-field">
           <span>{t('sshHostName')}</span>
@@ -171,7 +187,7 @@ export function AddDeviceDialog({ t, devices, onClose, onAdded }: AddDeviceDialo
         </label>
         <label className="dsh-device-dialog-field">
           <span>{t('sshPort')} <small>{t('optionalField')}</small></span>
-          <input name="port" type="number" placeholder="22" min={1} max={65535} disabled={saving} />
+          <input name="port" type="number" defaultValue={configuration?.port} placeholder="22" min={1} max={65535} disabled={saving} />
         </label>
 
         <fieldset className="dsh-device-dialog-auth" disabled={saving}>
@@ -201,10 +217,10 @@ export function AddDeviceDialog({ t, devices, onClose, onAdded }: AddDeviceDialo
           <button className="dsh-host-button" type="button" disabled={saving} onClick={close}>{t('cancelAdd')}</button>
           <button className="dsh-host-button dsh-device-dialog-primary" type="submit"
             disabled={saving || !host.trim() || (useIdentityFile && !keyPath.trim())}>
-            {t(saving ? 'savingDevice' : 'addDevice')}
+            {t(editing ? (saving ? 'savingChanges' : 'saveChanges') : (saving ? 'savingDevice' : 'addDevice'))}
           </button>
         </div>
-      </form>
+      </form>}
     </dialog>
   )
 }

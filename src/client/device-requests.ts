@@ -1,6 +1,7 @@
 /** 主机插件的请求统一处理有界等待和可翻译的错误码。 */
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { namespace } from './locales.js'
+import { DEVICES_PATH, type DeviceActionRequest, type AddDevicesRequest } from '../device/status.js'
 
 type Translate = PropsLocale<typeof namespace>['t']
 
@@ -13,6 +14,14 @@ export async function requestDevice<T>(path: string, init?: RequestInit): Promis
   return data as T
 }
 
+export function saveDevice<T>(request: AddDevicesRequest | DeviceActionRequest): Promise<T> {
+  return requestDevice<T>(DEVICES_PATH, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  })
+}
+
 export function explainSshError(t: Translate, code: string): string {
   switch (code) {
     case 'ssh_host_key': return t('sshHostKey')
@@ -23,6 +32,8 @@ export function explainSshError(t: Translate, code: string): string {
     case 'ssh_platform': return t('sshPlatformUnsupported')
     case 'invalid_ssh_device': return t('invalidSshDevice')
     case 'ssh_alias_unavailable': return t('sshAliasUnavailable')
+    case 'duplicate_ssh_device': return t('duplicateSshDevice')
+    case 'device_not_found': return t('deviceNotFound')
     default: return t('sshUnavailable')
   }
 }

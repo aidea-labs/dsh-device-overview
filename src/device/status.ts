@@ -30,6 +30,25 @@ export interface SshDeviceInput {
   identityFile?: string
 }
 
+export interface SshDeviceConfiguration extends DeviceSummary {
+  destination: string
+  port?: number
+  identityFile?: string
+}
+
+export interface LocalDevicePreferences {
+  name?: string
+  hidden: boolean
+}
+
+export interface DeviceListResponse {
+  devices: DeviceSummary[]
+  local: LocalDevicePreferences
+}
+
 export type AddDevicesRequest = { aliases: string[] } | { device: SshDeviceInput }
+export type EditDeviceRequest = { action: 'edit'; id: string; device: SshDeviceInput }
+export type DeviceActionRequest = EditDeviceRequest | { action: 'delete'; id: string }
+  | { action: 'local'; local: Partial<LocalDevicePreferences> }
 
 export const LOCAL_DEVICE = 'local'

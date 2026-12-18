@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-app-boot'
 import { join } from 'node:path'
 import { readLocalHost } from './device/overview.js'
 import { readSshAliases } from './device/ssh-config.js'
-import { isDeviceId, parseSshDevice, SshDevices, summarizeDevice, type SshDevice } from './device/ssh-devices.js'
+import { connectionKey, isDeviceId, parseSshDevice, SshDevices, summarizeDevice, type SshDevice } from './device/ssh-devices.js'
 import { readSshHost, SshProbeError } from './device/ssh-probe.js'
 import { DEVICES_PATH, HOST_STATUS_PATH, LOCAL_DEVICE, SSH_CONFIG_PATH, type DeviceSummary, type HostStatus } from './device/status.js'
 
@@ -23,8 +23,8 @@ export function apply(ctx: Context): void {
   let latest: { status: HostStatus | null; expiresAt: number } | undefined
   let lastHealth: 'ready' | 'partial' | 'unavailable' | undefined
 
-  function read(): Promise<HostStatus | null> {
-    if (latest && latest.expiresAt > Date.now()) return Promise.resolve(latest.status)
+  function read(fresh = false): Promise<HostStatus | null> {
+    if (!fresh && latest && latest.expiresAt > Date.now()) return Promise.resolve(latest.status)
     // 多个页面同时刷新时，共用一次探测。采样始终由页面请求触发。
     pending ??= readLocalHost(directory)
       .then(status => {
@@ -58,10 +58,12 @@ export function apply(ctx: Context): void {
   }
 
   register(HOST_STATUS_PATH, ['GET'], async request => {
-    const id = new URL(request.url).searchParams.get('device') ?? LOCAL_DEVICE
+    const params = new URL(request.url).searchParams
+    const id = params.get('device') ?? LOCAL_DEVICE
+    const fresh = params.get('fresh') === '1'
     if (id === LOCAL_DEVICE) {
       try {
-        const status = await read()
+        const status = await read(fresh)
         if (status) return json(status)
       } catch {
         if (lastHealth !== 'unavailable') ctx.logger.warn('[device-overview] Sampling unavailable')
@@ -74,11 +76,15 @@ export function apply(ctx: Context): void {
     try {
       const device = await devices.get(id)
       if (!device) return json({ error: 'device_not_found' }, 404)
-      // 同一台设备的并发读取共享一次 SSH 请求。
-      let pending = remotePending.get(id)
+      // 编辑配置后，旧连接的探测结果不能用于新配置。显式重连发起新探测。
+      const key = `${id}:${connectionKey(device)}`
+      let pending = fresh ? undefined : remotePending.get(key)
       if (!pending) {
-        pending = readSshHost(device).finally(() => { remotePending.delete(id) })
-        remotePending.set(id, pending)
+        const probe = readSshHost(device).finally(() => {
+          if (remotePending.get(key) === probe) remotePending.delete(key)
+        })
+        pending = probe
+        remotePending.set(key, probe)
       }
       return json(await pending)
     } catch (error) {
@@ -89,10 +95,10 @@ export function apply(ctx: Context): void {
   register(SSH_CONFIG_PATH, ['GET'], async () => {
     try {
       const [aliases, saved] = await Promise.all([readSshAliases(), devices.list()])
-      const savedIds = new Set(saved.map(device => device.id))
+      const savedKeys = new Set(saved.map(connectionKey))
       return json({ aliases: aliases.filter(alias => {
         const device = parseSshDevice({ destination: alias }, alias)
-        return device && !savedIds.has(device.id)
+        return device && !savedKeys.has(connectionKey(device))
       }) })
     } catch {
       return json({ error: 'ssh_config_unavailable' }, 503)
@@ -102,7 +108,13 @@ export function apply(ctx: Context): void {
   register(DEVICES_PATH, ['GET', 'POST'], async request => {
     if (request.method === 'GET') {
       try {
-        return json({ devices: (await devices.list()).map(summarizeDevice) })
+        const id = new URL(request.url).searchParams.get('device')
+        if (id !== null) {
+          const device = await devices.get(id)
+          return device ? json({ device }) : json({ error: 'device_not_found' }, 404)
+        }
+        const [saved, local] = await Promise.all([devices.list(), devices.localPreferences()])
+        return json({ devices: saved.map(summarizeDevice), local })
       } catch {
         return json({ error: 'devices_unavailable' }, 503)
       }
@@ -113,6 +125,30 @@ export function apply(ctx: Context): void {
     if (!body || typeof body !== 'object') return json({ error: 'invalid_ssh_device' }, 400)
 
     try {
+      if ('action' in body) {
+        if (body.action === 'local' && 'local' in body) {
+          const local = await devices.updateLocal(body.local)
+          ctx.logger.info('[device-overview] Local device preferences updated')
+          return json({ local })
+        }
+        if (!('id' in body) || typeof body.id !== 'string' || !isDeviceId(body.id)) {
+          return json({ error: 'invalid_ssh_device' }, 400)
+        }
+        if (body.action === 'edit' && 'device' in body) {
+          const device = parseSshDevice(body.device)
+          if (!device) return json({ error: 'invalid_ssh_device' }, 400)
+          const updated = await devices.edit(body.id, device)
+          if (!updated) return json({ error: 'device_not_found' }, 404)
+          ctx.logger.info('[device-overview] SSH device updated')
+          return json({ devices: [summarizeDevice(updated)] })
+        }
+        if (body.action === 'delete') {
+          await devices.remove(body.id)
+          ctx.logger.info('[device-overview] SSH device removed')
+          return json({ removed: body.id })
+        }
+        return json({ error: 'invalid_ssh_device' }, 400)
+      }
       const requested: SshDevice[] = []
       if ('aliases' in body) {
         if (!Array.isArray(body.aliases) || body.aliases.length === 0 || body.aliases.length > 128) {
@@ -134,7 +170,9 @@ export function apply(ctx: Context): void {
       const added: DeviceSummary[] = []
       for (const device of requested) added.push(summarizeDevice(await devices.add(device)))
       return json({ devices: added })
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'duplicate_ssh_device') return json({ error: error.message }, 409)
+      if (error instanceof Error && error.message === 'invalid_local_device') return json({ error: error.message }, 400)
       return json({ error: 'devices_unavailable' }, 503)
     }
   })
