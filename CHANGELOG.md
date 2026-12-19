@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/aidea-labs/dsh-device-overview/compare/v1.0.0...v1.1.0) (2026-12-19)
+
+
+### Features
+
+* **tool:** add get_device_status ([7494a5e](https://github.com/aidea-labs/dsh-device-overview/commit/7494a5ee004080f53983e6b24caae21a91a91e91))
+
 ## 1.0.0 (2026-12-19)
 
 
