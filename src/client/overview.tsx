@@ -19,6 +19,7 @@ interface Reading {
 }
 
 const emptyReading: Reading = { loading: true }
+type ReadingAttempt = { mode: 'poll' | 'reconnect'; sequence: number }
 
 function connectionState(reading: Reading | undefined, active: boolean) {
   if (!reading) return active ? 'connecting' : undefined
@@ -27,18 +28,18 @@ function connectionState(reading: Reading | undefined, active: boolean) {
   return reading.status ? 'available' : undefined
 }
 
-function useHostStatus(deviceId: string | null, reconnectAttempt: number) {
+function useHostStatus(deviceId: string | null, readingAttempt: ReadingAttempt) {
   const [readings, setReadings] = useState<Record<string, Reading>>({})
   const refresh = useRef<() => void>(() => {})
   const activePage = useRef<{ id: string; controller: AbortController } | undefined>(undefined)
-  const lastAttempt = useRef(reconnectAttempt)
+  const lastAttempt = useRef(readingAttempt.sequence)
 
   useEffect(() => {
     if (!deviceId) { refresh.current = () => {}; return }
     const page = new AbortController()
     activePage.current = { id: deviceId, controller: page }
-    const reconnect = reconnectAttempt !== lastAttempt.current
-    lastAttempt.current = reconnectAttempt
+    const initialMode = readingAttempt.sequence !== lastAttempt.current ? readingAttempt.mode : 'poll'
+    lastAttempt.current = readingAttempt.sequence
     let timer: ReturnType<typeof setTimeout> | undefined
     let pending = false
     const path = deviceId === LOCAL_DEVICE ? HOST_STATUS_PATH : `${HOST_STATUS_PATH}?device=${encodeURIComponent(deviceId)}`
@@ -65,13 +66,13 @@ function useHostStatus(deviceId: string | null, reconnectAttempt: number) {
     }
 
     refresh.current = () => { void read('refresh') }
-    void read(reconnect ? 'reconnect' : 'poll')
+    void read(initialMode)
     return () => {
       page.abort()
       clearTimeout(timer)
       if (activePage.current?.controller === page) activePage.current = undefined
     }
-  }, [deviceId, reconnectAttempt])
+  }, [deviceId, readingAttempt])
 
   function clearReading(id: string) {
     // 旧请求可能在编辑、删除或重连后才返回，先取消它再清除快照。
@@ -153,11 +154,11 @@ export function HostOverview({ t }: PageProps) {
   const [listAttempt, setListAttempt] = useState(0)
   const [localBusy, setLocalBusy] = useState(false)
   const [operationFailed, setOperationFailed] = useState(false)
-  const [reconnectAttempt, setReconnectAttempt] = useState(0)
+  const [readingAttempt, setReadingAttempt] = useState<ReadingAttempt>({ mode: 'poll', sequence: 0 })
   const selectedVisible = (selectedId === LOCAL_DEVICE && !localPreferences.hidden) || savedDevices.some(device => device.id === selectedId)
   const defaultId = localPreferences.hidden ? savedDevices[0]?.id ?? null : LOCAL_DEVICE
   const activeId = listReady ? (selectedVisible ? selectedId : defaultId) : null
-  const { readings, refresh, clearReading } = useHostStatus(activeId, reconnectAttempt)
+  const { readings, refresh, clearReading } = useHostStatus(activeId, readingAttempt)
   const { status, loading, error } = (activeId ? readings[activeId] : undefined) ?? emptyReading
 
   useEffect(() => {
@@ -191,10 +192,10 @@ export function HostOverview({ t }: PageProps) {
   const memoryLoad = usedPercent(status?.memory ?? null)
   const diskLoad = usedPercent(status?.disk ?? null)
 
-  function reconnect(id: string) {
+  function reloadReading(id: string, mode: ReadingAttempt['mode'] = 'poll') {
     clearReading(id)
     setSelectedId(id)
-    setReconnectAttempt(attempt => attempt + 1)
+    setReadingAttempt(attempt => ({ mode, sequence: attempt.sequence + 1 }))
   }
 
   async function updateLocal(patch: Partial<LocalDevicePreferences>) {
@@ -209,14 +210,14 @@ export function HostOverview({ t }: PageProps) {
     try {
       await updateLocal({ hidden })
       if (hidden) setSelectedId(previous => previous === LOCAL_DEVICE || previous === null ? savedDevices[0]?.id ?? null : previous)
-      if (!hidden) reconnect(LOCAL_DEVICE)
+      if (!hidden) reloadReading(LOCAL_DEVICE)
     } catch { setOperationFailed(true) }
     finally { setLocalBusy(false) }
   }
 
   function deviceAction(action: DeviceAction, device: DeviceSummary) {
     setOperationFailed(false)
-    if (action === 'reconnect') { reconnect(device.id); return }
+    if (action === 'reconnect') { reloadReading(device.id, 'reconnect'); return }
     if (action === 'edit') {
       setDialog({ kind: device.id === LOCAL_DEVICE ? 'rename' : 'edit', device })
       return
@@ -336,7 +337,7 @@ export function HostOverview({ t }: PageProps) {
         onAdded={added => {
           setSavedDevices(previous => mergeDevices(previous, added))
           if (added[0]) {
-            if (dialog.kind === 'edit') reconnect(added[0].id)
+            if (dialog.kind === 'edit') reloadReading(added[0].id)
             else setSelectedId(added[0].id)
           }
           setDialog(undefined)
