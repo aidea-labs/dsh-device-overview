@@ -40,9 +40,9 @@ function hardwareLines(hardware: HardwareSnapshot, kind: PromptDevice['kind']): 
   ]
 }
 
-/** 使用已保存的设备及硬件快照生成固定英文系统提示。 */
+/** 使用本次启动及手动检查确认的设备快照生成固定英文系统提示。 */
 export function loadPrompt(devices: readonly PromptDevice[]): string {
-  if (!devices.length) return ''
+  if (!devices.length) return '# Verified devices\n\nNo devices are currently verified for this inventory.'
   const sections = devices.map(device => {
     const name = device.name ?? 'Local host'
     const lines = [`## ${inlineCode(name)} (${device.kind === 'local' ? 'local' : 'SSH'})`]
@@ -53,7 +53,7 @@ export function loadPrompt(devices: readonly PromptDevice[]): string {
     } else lines.push('- Hardware information: Not yet collected')
     return lines.join('\n')
   })
-  const heading = ['# Available devices']
+  const heading = ['# Verified devices', 'SSH availability reflects the last DSH startup or manual device check. Use this inventory when describing available devices.']
   if (devices.some(device => device.kind === 'ssh' && device.controlPath)) {
     heading.push('Use the provided SSH command as the prefix for remote commands to reuse the DSH-managed connection.')
   }
