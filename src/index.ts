@@ -11,6 +11,7 @@ import { readSshAliases } from './device/ssh-config.js'
 import { connectionKey, isDeviceId, parseSshDevice, SshDevices, summarizeDevice, type SshDevice } from './device/ssh-devices.js'
 import { SshConnections } from './device/ssh-connections.js'
 import { SshProbeError } from './device/ssh-probe.js'
+import { createDeviceStatusTool, type DeviceStatusTarget } from './device/status-tool.js'
 import { DEVICES_PATH, HOST_STATUS_PATH, LOCAL_DEVICE, SSH_CONFIG_PATH, type HostStatus, type LocalDevicePreferences } from './device/status.js'
 
 export const name = 'device-overview'
@@ -27,7 +28,7 @@ export async function apply(ctx: Context): Promise<void> {
   let pending: Promise<HostStatus | null> | undefined
   let latest: { status: HostStatus | null; expiresAt: number } | undefined
   let lastHealth: 'ready' | 'partial' | 'unavailable' | undefined
-  let promptDevices: PromptDevice[] = []
+  let promptDevices: (PromptDevice & { id: string })[] = []
   let localPreferences: LocalDevicePreferences = { hidden: false }
   let savedDevices: SshDevice[] = []
   let promptSync = Promise.resolve()
@@ -48,13 +49,13 @@ export async function apply(ctx: Context): Promise<void> {
     const local = verified.get(LOCAL_DEVICE)
     promptDevices = [
       ...(!localPreferences.hidden && local ? [{
-        kind: 'local' as const, name: localPreferences.name ?? local.hardware?.hostname ?? null, hardware: local.hardware,
+        id: LOCAL_DEVICE, kind: 'local' as const, name: localPreferences.name ?? local.hardware?.hostname ?? null, hardware: local.hardware,
       }] : []),
       ...savedDevices.flatMap(device => {
         const result = verified.get(device.id)
         if (!result?.hardware || result.connection !== connectionKey(device)) return []
         return [{
-          kind: 'ssh' as const, name: device.name, hardware: result.hardware,
+          id: device.id, kind: 'ssh' as const, name: device.name, hardware: result.hardware,
           destination: device.destination, port: device.port, identityFile: device.identityFile,
           controlPath: connections.controlPath(device),
         }]
@@ -203,6 +204,26 @@ export async function apply(ctx: Context): Promise<void> {
       replacement: 'This device inventory supersedes all earlier device listings and SSH commands. Use the newly verified list.',
       interpolate: false,
     }))
+  })
+
+  ctx.inject(['tools'], child => {
+    child.effect(() => child.tools.register(createDeviceStatusTool((): DeviceStatusTarget[] => {
+      // 每次工具调用取同一份已验证清单；读数与提示词更新路径完全独立。
+      return promptDevices.map(device => {
+        const name = device.name ?? 'Local host'
+        if (device.kind === 'local') {
+          return { id: device.id, name, kind: 'local', checking: () => false, read: () => read() }
+        }
+        const sshDevice: SshDevice = {
+          id: device.id, name, destination: device.destination, port: device.port, identityFile: device.identityFile,
+        }
+        return {
+          id: device.id, name, kind: 'ssh',
+          checking: () => connections.isChecking(sshDevice),
+          read: () => connections.read(sshDevice, false),
+        }
+      })
+    }, CHECK_CONCURRENCY)))
   })
 
   register(HOST_STATUS_PATH, ['GET'], async request => {

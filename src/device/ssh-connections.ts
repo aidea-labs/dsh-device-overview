@@ -71,6 +71,11 @@ export class SshConnections {
     return this.entry(device)?.controlPath
   }
 
+  isChecking(device: SshDevice): boolean {
+    const entry = this.entry(device)
+    return !!(entry?.pending || entry?.resetting)
+  }
+
   async read(device: SshDevice, reconnect: boolean): Promise<HostStatus> {
     const entry = this.entry(device)
     if (this.closed || !entry) throw new SshProbeError('ssh_unavailable')
